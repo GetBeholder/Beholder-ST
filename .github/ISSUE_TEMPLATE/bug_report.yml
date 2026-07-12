@@ -1,0 +1,76 @@
+name: Bug report
+description: The extension broke, or the panel showed state the prose doesn't support
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! One note before you start: **roleplay prose is personal.**
+        Only include chat excerpts you're comfortable posting publicly, and trim them to
+        the few lines that show the problem.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - The extension malfunctioned (panel/UI broken, errors, settings, connection)
+        - The model extracted the wrong state from the prose
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For wrong-state reports — what did the panel show, and what should it have shown based on the prose?
+    validations:
+      required: true
+  - type: textarea
+    id: prose
+    attributes:
+      label: Relevant prose excerpt (optional)
+      description: Trim to the lines that matter. Only share what you're comfortable making public.
+  - type: input
+    id: ext-version
+    attributes:
+      label: Beholder version
+      description: Shown in the Extensions panel (or `version` in manifest.json)
+    validations:
+      required: true
+  - type: input
+    id: st-version
+    attributes:
+      label: SillyTavern version
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Extraction backend
+      description: The server running the Beholder model (not your roleplay model's backend)
+      options:
+        - llama.cpp (llama-server)
+        - KoboldCpp
+        - LM Studio
+        - Ollama
+        - vLLM
+        - Other / cloud
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Extraction model file
+      description: e.g. `beholder-v45.Q8_0.gguf` — "the Beholder model from the README" is fine if unsure
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Diagnostic report
+      description: If your version has the "Copy diagnostic report" button, paste its output here. It contains no chat text unless you opted in.
+      render: text
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors (optional)
+      description: Press F12 → Console tab; paste any red errors that mention Beholder.
+      render: text

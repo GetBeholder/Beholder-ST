@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Install guide & FAQ
+    url: https://github.com/GetBeholder/Beholder-ST#readme
+    about: The README covers installation, backends, the roadmap, and common questions.

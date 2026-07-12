@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest something Beholder should track or do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One rule decides everything Beholder tracks: **the prose has to justify it.**
+        If the text can't back a value, we don't show it — that's why there are no HP
+        bars or stat meters today. Check the README roadmap first; if your idea is
+        listed there, comment on it instead of opening a duplicate.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation in your roleplay where Beholder falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Beholder to do?
+    validations:
+      required: true
+  - type: textarea
+    id: grounding
+    attributes:
+      label: How would the prose justify it? (optional)
+      description: An example line of prose that the feature could read the value from helps a lot.

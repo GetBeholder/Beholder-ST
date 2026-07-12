@@ -1,0 +1,51 @@
+name: Setup help
+description: Stuck installing the extension, the model, or connecting the backend
+labels: ["setup"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the README install section first — most setups are covered there.
+        If you're still stuck, fill this in and we'll get you running.
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where are you stuck?
+      options:
+        - Installing the extension in SillyTavern
+        - Downloading / choosing the model file
+        - Starting the backend server (llama.cpp / KoboldCpp / LM Studio / ...)
+        - Connecting the extension to the backend
+        - It runs, but nothing shows in the panel
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried, and what happened?
+      description: Exact error messages help more than descriptions of them.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: e.g. Windows 11, macOS 15, Ubuntu 24.04, Android (Termux)
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend you're trying to use
+      options:
+        - llama.cpp (llama-server)
+        - KoboldCpp
+        - LM Studio
+        - Ollama
+        - vLLM
+        - Other / not sure yet
+  - type: input
+    id: st-version
+    attributes:
+      label: SillyTavern version
