@@ -2475,6 +2475,15 @@ function onMessageDeleted(newChatLength) {
 }
 
 async function onMessageEdited(messageId) {
+    // DIAGNOSTIC (always logged): confirms the MESSAGE_UPDATED listener actually
+    // fires on an edit, and reports the two things that would silently no-op a
+    // re-extract — the extension being disabled, or no active transport. If this
+    // line never appears when you edit a message, the event isn't reaching us.
+    try {
+        console.log(LOG, 'edit → re-extract: msg', messageId,
+            '| enabled:', getSettings().enabled,
+            '| transport:', getActiveTransport()?.status?.().backend || 'NONE (no model active)');
+    } catch { /* never let logging break the handler */ }
     // A text edit changes a message's content but NOT its index (verified in ST's
     // script.js: MESSAGE_EDITED/MESSAGE_UPDATED both pass the message index, after
     // chat[id].mes is updated). The old delta was extracted from the OLD text and is
