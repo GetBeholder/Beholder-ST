@@ -19,6 +19,10 @@ import { renderDollPanel, renderCharacterDoll, setDollLayout } from './paperdoll
 import { installViews, openView, onPanelRendered, setNoModelBanner, refreshBrowserCard, showUpdateDialog } from './views.js';
 
 const PANEL_ID = 'beholder_panel';
+// A slim tab pinned to the right screen edge, shown ONLY while the panel is
+// hidden. Clicking it re-opens the panel — so closing the panel no longer means
+// a trip to the extensions Settings drawer to get it back.
+const REOPEN_TAB_ID = 'beholder_reopen_tab';
 
 // Layout density is driven by settings.layout (paired | columns | list), read
 // each render and pushed to paperdoll via setDollLayout. Narrow contexts also
@@ -202,6 +206,7 @@ function wireControls($panel, settings, save, onClose) {
         settings.panel = settings.panel || {};
         settings.panel.visible = false;
         save();
+        showReopenTab();   // leave a right-edge tab so the panel is one click back
         onClose?.();
     });
     // Header tool icons (settings/doctor/inspector/help) → open the matching
@@ -457,7 +462,7 @@ function makeBackfillApi($panel) {
 }
 
 export function mountPanel({
-    settings, save, onClose, onBackfillRun,
+    settings, save, onClose, onReopen, onBackfillRun,
     getState, getCapture, getSettings, saveSettings,
     probeEndpoint, getDoctorVitals, clearChatState,
     listConnectionProfiles, connectionManagerAvailable,
@@ -483,6 +488,9 @@ export function mountPanel({
     wireDrag($panel, settings, save);
     wireResize($panel, settings, save);
     wireControls($panel, settings, save, onClose);
+    // Re-open tab: wired always, shown only when the panel boots hidden.
+    wireReopenTab(settings, save, onReopen);
+    if (settings.panel.visible === false) showReopenTab(); else hideReopenTab();
     wireBackfillButton($panel, onBackfillRun);
     getSettingsFn = getSettings || null;
     // Apply the "Match SillyTavern theme accent" preference at init. The Settings
@@ -658,8 +666,51 @@ export function renderPanel(state) {
     onPanelRendered();
 }
 
+// ─── Re-open tab (right-edge affordance while the panel is hidden) ───────────
+
+/** Create the right-edge re-open tab once (idempotent). */
+function ensureReopenTab() {
+    let $tab = $(`#${REOPEN_TAB_ID}`);
+    if ($tab.length) return $tab;
+    $tab = $(`<div id="${REOPEN_TAB_ID}" class="beholder-reopen-tab" role="button" tabindex="0"
+        title="Show the Beholder panel" aria-label="Show the Beholder panel">
+            <span class="fa-solid fa-chevron-left" aria-hidden="true"></span>
+            <span class="fa-solid fa-eye" aria-hidden="true"></span>
+        </div>`);
+    $('body').append($tab);
+    return $tab;
+}
+
+function showReopenTab() { ensureReopenTab().css('display', 'flex'); }
+function hideReopenTab() { $(`#${REOPEN_TAB_ID}`).hide(); }
+
+/**
+ * Wire the re-open tab's click/keyboard to bring the panel back: show it, persist
+ * visible=true, hide the tab, and let the host re-check the drawer toggle
+ * (onReopen) so the two stay in sync — the mirror of the close button's onClose.
+ */
+function wireReopenTab(settings, save, onReopen) {
+    const $tab = ensureReopenTab();
+    const reopen = () => {
+        const $panel = $(`#${PANEL_ID}`);
+        $panel.show();
+        settings.panel = settings.panel || {};
+        settings.panel.visible = true;
+        save?.();
+        hideReopenTab();
+        onReopen?.();
+    };
+    $tab.off('click.bhReopen keydown.bhReopen')
+        .on('click.bhReopen', reopen)
+        .on('keydown.bhReopen', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reopen(); }
+        });
+}
+
 export function setPanelVisible(visible) {
     const $panel = $(`#${PANEL_ID}`);
     if (!$panel.length) return;
     $panel.toggle(!!visible);
+    // Keep the right-edge re-open tab in sync: it exists only while hidden.
+    if (visible) hideReopenTab(); else showReopenTab();
 }

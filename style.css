@@ -97,6 +97,41 @@
 
 /* ─── Floating state panel ────────────────────────────────────────────── */
 
+/* Right-edge tab to re-open the panel after it's been closed (mirrors the header
+   ✕). Shown only while the panel is hidden — see panel.js show/hideReopenTab(). */
+.beholder-reopen-tab {
+    position: fixed;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 9000;
+    display: none;              /* flipped to flex only while the panel is hidden */
+    align-items: center;
+    gap: 3px;
+    padding: 11px 5px 11px 7px;
+    color: #c9a55a;             /* Beholder gold (matches --bh-gold-deep) */
+    background: var(--SmartThemeBlurTintColor, rgba(20, 20, 24, 0.92));
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.15));
+    border-right: none;
+    border-radius: 10px 0 0 10px;
+    box-shadow: -2px 2px 12px rgba(0, 0, 0, 0.4);
+    cursor: pointer;
+    opacity: 0.6;
+    transition: opacity .15s ease, padding-right .15s ease, color .15s ease;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    user-select: none;
+}
+.beholder-reopen-tab:hover,
+.beholder-reopen-tab:focus-visible {
+    opacity: 1;
+    padding-right: 9px;
+    color: #ffeaa7;             /* --bh-gold */
+    outline: none;
+}
+.beholder-reopen-tab .fa-chevron-left { font-size: .72em; opacity: .75; }
+.beholder-reopen-tab .fa-eye { font-size: 1.05em; }
+
 .beholder-panel {
     position: fixed;
     z-index: 9000;

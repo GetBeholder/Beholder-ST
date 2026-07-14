@@ -2590,6 +2590,7 @@ jQuery(async () => {
         settings: getSettings(),
         save: () => saveSettingsDebounced(),
         onClose: () => $('#beholder_show_panel').prop('checked', false),
+        onReopen: () => $('#beholder_show_panel').prop('checked', true),
         onBackfillRun: (mode) => runBackfillFromUi(mode),
         // ── Panel-view bindings (Settings / Doctor / Inspector / editor) ──
         // panel.js forwards these into views.js installViews() so the views
