@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STConnectionProfileTransport } from '../engine/index.js';
+import { messagesToChatML } from '../engine/st-profile-transport.js';
 
 test('requires a sendRequest binding', () => {
     assert.throws(() => new STConnectionProfileTransport({ profileId: 'p1' }),
@@ -58,6 +59,41 @@ test('chatCompletion sends [system,user], forwards maxTokens, forces temp 0, byp
     assert.equal(seen.custom.extractData, true);
     // Greedy decoding (train/eval parity) is forced via the request-body override.
     assert.equal(seen.overridePayload.temperature, 0);
+});
+
+test('messagesToChatML builds a Qwen/ChatML frame ending in an open assistant turn', () => {
+    const s = messagesToChatML([
+        { role: 'system', content: 'SYS' },
+        { role: 'user', content: 'USR' },
+    ]);
+    assert.equal(s,
+        '<|im_start|>system\nSYS<|im_end|>\n' +
+        '<|im_start|>user\nUSR<|im_end|>\n' +
+        '<|im_start|>assistant\n');
+});
+
+test('text-completion profile sends a ChatML STRING, not a message array', async () => {
+    let seenPrompt = null;
+    const t = new STConnectionProfileTransport({
+        profileId: 'p1',
+        completionType: 'text',   // koboldcpp / llama.cpp / ooba in tc mode
+        sendRequest: async (_id, prompt) => { seenPrompt = prompt; return { content: '{}' }; },
+    });
+    await t.chatCompletion({ system: 'SYS', user: 'USR', maxTokens: 100 });
+    assert.equal(typeof seenPrompt, 'string', 'text profiles must get a formatted string, not an array');
+    assert.match(seenPrompt, /<\|im_start\|>system\nSYS<\|im_end\|>/);
+    assert.match(seenPrompt, /<\|im_start\|>assistant\n$/);
+});
+
+test('chat-completion profile (default) sends the message array', async () => {
+    let seenPrompt = null;
+    const t = new STConnectionProfileTransport({
+        profileId: 'p1',
+        sendRequest: async (_id, prompt) => { seenPrompt = prompt; return { content: '{}' }; },
+    });
+    await t.chatCompletion({ system: 'SYS', user: 'USR' });
+    assert.ok(Array.isArray(seenPrompt), 'chat profiles keep the message array (server templates it)');
+    assert.deepEqual(seenPrompt, [{ role: 'system', content: 'SYS' }, { role: 'user', content: 'USR' }]);
 });
 
 test('chatCompletion accepts a raw-string host response too', async () => {

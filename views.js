@@ -522,11 +522,20 @@ function buildSettingsView($body) {
     // Selecting a connection profile routes extraction through ST's server-side
     // proxy (no CORS) and wins over the endpoint / browser model.
     $body.find('#bhp-profile').on('change', function () {
-        save({ connectionProfileId: (this.value || '').trim() });
+        const val = (this.value || '').trim();
+        // Exclusive: picking a profile clears any custom endpoint, so the two can't
+        // both be set (which silently let the profile win and confused people).
+        save(val ? { connectionProfileId: val, endpoint: '' } : { connectionProfileId: '' });
+        if (val) $body.find('#bhp-endpoint').val('');
         refreshActiveMode();
     });
     $body.find('#bhp-endpoint').on('change', function () {
-        save({ endpoint: this.value.trim() });
+        const val = this.value.trim();
+        // Exclusive with a connection profile: setting an endpoint clears the
+        // selected profile, so a stale/dead profile can't override the endpoint the
+        // user just typed (the "profile wins over my new endpoint" trap).
+        save(val ? { endpoint: val, connectionProfileId: '' } : { endpoint: val });
+        if (val) $body.find('#bhp-profile').val('');
         refreshActiveMode();
         // "Filled" ≠ "working": probe the new endpoint once so a dead URL surfaces
         // the unreachable banner instead of silently looking active.

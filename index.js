@@ -552,12 +552,26 @@ function sendViaConnectionProfile(profileId, messages, maxTokens, custom, overri
 
 // Build the profile transport when a profile is selected AND still resolvable.
 // Rebuilt per call (cheap) so a profile switch / deletion is picked up at once.
+// Map a profile's API to a completion family so the transport shapes the prompt
+// correctly. ST's CONNECT_API_MAP[api].selected is 'openai' (chat completion) or
+// 'textgenerationwebui' (text completion). Unknown → default to chat (send the
+// message array and let the server template it).
+function profileCompletionType(profile) {
+    try {
+        const selected = getContext()?.CONNECT_API_MAP?.[profile?.api]?.selected;
+        if (selected === 'textgenerationwebui') return 'text';
+    } catch { /* default to chat */ }
+    return 'chat';
+}
+
 function resolveProfileTransport() {
     const profileId = (getSettings().connectionProfileId || '').trim();
     if (!profileId) return null;
-    if (!findConnectionProfile(profileId)) return null;   // deleted / CM gone → fall through
+    const profile = findConnectionProfile(profileId);
+    if (!profile) return null;   // deleted / CM gone → fall through
     return new STConnectionProfileTransport({
         profileId,
+        completionType: profileCompletionType(profile),
         sendRequest: sendViaConnectionProfile,
         getProfileMeta: () => {
             const p = findConnectionProfile(profileId);
@@ -604,6 +618,21 @@ function getActiveTransport() {
     }
     if (browserReady) return webllmTransport;
     return null;
+}
+
+// Surface an extraction failure to the user (not just the console). Extraction
+// runs once per message, so a persistently-down endpoint/profile would toast every
+// turn — throttle to one surfaced error per window. This is the fix for the "it
+// just doesn't do anything" black hole: a refused/misconfigured backend now SAYS so.
+let _lastExtractErrToast = 0;
+function surfaceExtractionFailure(err) {
+    const now = Date.now();
+    if (now - _lastExtractErrToast < 15000) return;   // at most once / 15s
+    _lastExtractErrToast = now;
+    const msg = String(err?.message || err || 'unknown error').slice(0, 240);
+    try {
+        toastr?.error?.(msg, 'Beholder — extraction failed', { timeOut: 8000, preventDuplicates: true });
+    } catch { /* toastr not present — console.warn already fired */ }
 }
 
 // The ST HostAdapter — the concrete mapping from the engine's host contract
@@ -667,7 +696,10 @@ const hostAdapter = {
             '\n  applied:', JSON.stringify(turn.delta));
     },
     markUserEdited: (char, slot) => markUserEdited(char, slot),
-    onError: (err) => console.warn(LOG, 'extraction failed; state unchanged:', err?.message),
+    onError: (err) => {
+        console.warn(LOG, 'extraction failed; state unchanged:', err?.message);
+        surfaceExtractionFailure(err);
+    },
     // A parse failure (truncated/runaway output) is a real, actionable problem —
     // ALWAYS console.warn it. A hallucinated-character drop self-corrects, so it
     // stays quiet (verbose-only).

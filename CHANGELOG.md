@@ -18,7 +18,19 @@ The first tagged release will accompany the public launch. Staged for it (v0.5.0
   when SillyTavern and your model server are on different machines (no browser
   CORS) and needs no in-browser GPU — ideal for a remotely-hosted SillyTavern.
   Wins over the custom endpoint and browser model when set. Requires SillyTavern
-  1.12.6+ with the Connection Manager enabled.
+  1.12.6+ with the Connection Manager enabled. Works with both Chat Completion
+  and Text Completion profiles (the latter gets a ChatML frame client-side).
+- A **right-edge tab** to re-open the panel after closing it — no more trip to
+  the Extensions drawer.
+
+### Changed
+- Connection options are now **mutually exclusive** — picking a connection
+  profile clears the custom endpoint and vice-versa, so there's no hidden
+  precedence to trip over.
+
+### Fixed
+- Extraction failures (unreachable endpoint/profile, bad config) now surface a
+  toast instead of failing silently to the console.
 - In-panel **Settings**, **Doctor** (health checks + a copyable diagnostic report),
   **Inspector** (the last extraction, end to end), and **Help** views.
 - Per-slot **editor + locks** — your edits win over the model, and a locked slot
