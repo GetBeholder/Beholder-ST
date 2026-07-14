@@ -12,14 +12,13 @@ via pull requests; a release is a version bump + `dev` → `main` merge + tag.
 The first tagged release will accompany the public launch. Staged for it (v0.5.0):
 
 ### Added
-- **Model type per connection** — declare whether a custom endpoint or connection
-  profile serves the **Beholder** model (5 trained passes) or **another model**
-  (GPT / Gemma / Claude / …, one compact prompt). Previously the extension always
-  fired the Beholder-specific prompts at whatever model was behind the connection,
-  so a general model got prompts it couldn't follow and produced garbage. The
-  browser model is always Beholder. The Doctor shows the active connection's mode
-  and warns on a likely mismatch. (Note: *reasoning* models that can't be told to
-  stop thinking make poor extractors regardless of prompt.)
+- **"Which model is this?" per connection** — tell Beholder whether a custom
+  endpoint or connection profile runs the **Beholder** model or **a different
+  model** (GPT / Claude / Gemma / …). Previously it sent Beholder-specific prompts
+  to whatever model was behind the connection, so a general model produced garbage.
+  The browser model is always Beholder. The Doctor shows each connection's model
+  type and warns on a likely mismatch. (Note: *reasoning* models that keep thinking
+  instead of answering make poor extractors regardless.)
 - **SillyTavern connection** as a connection option — route extraction through
   ST's server-side Connection Manager (pick a saved connection profile in
   Settings → Connection). The browser talks only to the ST server, so it works

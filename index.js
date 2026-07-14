@@ -111,9 +111,7 @@ const DEFAULT_SETTINGS = {
     // 4k prompt, capped 4000 chars) for GPT/Gemma/Claude/etc. The browser model is
     // always 'beholder' (you can't run a general model in the Beholder bundle).
     endpointMode: 'beholder',               // custom endpoint: 'beholder' | 'generic'
-    endpointGenericPrompt: EXTRACTION_SYSTEM_4K,
-    // Per-profile mode, keyed by profile id: { [profileId]: { mode, prompt } }.
-    // Lazily populated when a profile is set to 'generic'.
+    // Per-profile choice, keyed by profile id: { [profileId]: { mode } }.
     profileModes: {},
     // In-browser WebLLM model toggle. `enabled` is flipped on by a successful
     // Download / Enable in the Local-model card and off by Disable.
@@ -603,24 +601,23 @@ function resolveExtractionMode() {
     const profileId = (s.connectionProfileId || '').trim();
     if (profileId && findConnectionProfile(profileId)) {
         const m = (s.profileModes && s.profileModes[profileId]) || {};
-        return { mode: m.mode === 'generic' ? 'generic' : 'beholder', prompt: m.prompt || '' };
+        return m.mode === 'generic' ? 'generic' : 'beholder';
     }
     if ((s.endpoint || '').trim()) {
-        return { mode: s.endpointMode === 'generic' ? 'generic' : 'beholder', prompt: s.endpointGenericPrompt || '' };
+        return s.endpointMode === 'generic' ? 'generic' : 'beholder';
     }
-    return { mode: 'beholder', prompt: '' };   // browser model is always beholder
+    return 'beholder';   // browser model is always beholder
 }
 
 // The cfg handed to the engine/extractor: the live settings PLUS a resolved
 // `systemPrompt`. Empty in beholder mode → extractor runs the 5 short passes; the
-// generic prompt (capped 4000 chars) in generic mode → extractor runs one mono
-// call. getSettings() must keep returning the LIVE object (the UI mutates it in
-// place), so the DERIVED systemPrompt lives only on this per-call copy.
+// built-in general-model prompt in generic mode → extractor runs one mono call.
+// getSettings() must keep returning the LIVE object (the UI mutates it in place),
+// so the DERIVED systemPrompt lives only on this per-call copy.
 function getEngineConfig() {
-    const { mode, prompt } = resolveExtractionMode();
     return {
         ...getSettings(),
-        systemPrompt: mode === 'generic' ? String(prompt || EXTRACTION_SYSTEM_4K).slice(0, 4000) : '',
+        systemPrompt: resolveExtractionMode() === 'generic' ? EXTRACTION_SYSTEM_4K : '',
     };
 }
 
@@ -1160,23 +1157,21 @@ function getDoctorVitals() {
     // Per-connection extraction mode (model-blind fix): report the ACTIVE
     // connection's prompt strategy and warn on a likely mismatch, so a wrong
     // pairing is visible at a glance instead of silently producing garbage.
-    const extMode = resolveExtractionMode();
+    const extractMode = resolveExtractionMode();
     const activeModelId = browserActive ? (MODEL_CONFIG?.modelId || '')
         : profileActive ? (profileMeta.modelId || profileMeta.profileName || '')
         : (settings.model || '');
     const looksBeholder = /beholder/i.test(String(activeModelId));
     let extDot = 'ok';
     let extValue;
-    if (extMode.mode === 'generic') {
-        const gp = String(extMode.prompt || EXTRACTION_SYSTEM_4K);
-        extValue = `generic — mono prompt (${Math.min(gp.length, 4000)}/4000 chars)`;
-        if (looksBeholder) { extDot = 'warn'; extValue += ' · model looks like Beholder — 5-pass is probably right'; }
-        else if (gp.length > 4000) { extDot = 'warn'; extValue += ' · prompt >4000, truncated'; }
+    if (extractMode === 'generic') {
+        extValue = 'A different model';
+        if (looksBeholder) { extDot = 'warn'; extValue += ' · but it looks like Beholder — switch it to Beholder'; }
     } else {
-        extValue = 'Beholder 5-pass';
+        extValue = 'Beholder';
         if (!browserActive && activeModelId && !looksBeholder) {
             extDot = 'warn';
-            extValue += ` · model <code>${esc(activeModelId)}</code> doesn't look like Beholder`;
+            extValue += ` · but <code>${esc(activeModelId)}</code> doesn't look like Beholder`;
         }
     }
     // Device + performance rows only matter for the in-browser model; when a custom
@@ -1190,7 +1185,7 @@ function getDoctorVitals() {
         settings.validator?.enabled !== false
             ? { dot: 'ok', label: 'Validator', value: 'Active' }
             : { dot: 'warn', label: 'Validator', value: 'Off' },
-        { dot: extDot, label: 'Extraction', value: extValue },
+        { dot: extDot, label: 'Model type', value: extValue },
         { dot: 'ok', label: 'Extension', value: `<code>${esc(EXTENSION_VERSION)}</code>` },
         { dot: 'ok', label: 'SillyTavern', value: `<code>${esc(stVersion)}</code>` },
         { dot: 'ok', label: 'Browser / OS', value: `<code>${esc(ua)}</code> · ${esc(os)}` },
@@ -2723,9 +2718,6 @@ jQuery(async () => {
         listConnectionProfiles: () => listConnectionProfiles()
             .map(p => ({ id: p.id, name: p.name, api: p.api, model: p.model })),
         connectionManagerAvailable: () => !!getConnectionManagerService(),
-        // The 4k generic-model prompt (default for 'Other model' extraction mode) so
-        // the Settings UI can pre-fill / reset the generic-prompt editor.
-        defaultGenericPrompt: EXTRACTION_SYSTEM_4K,
         getDoctorVitals,
         clearChatState: () => {
             setChatState({});

@@ -132,19 +132,6 @@
 .beholder-reopen-tab .fa-chevron-left { font-size: .72em; opacity: .75; }
 .beholder-reopen-tab .fa-eye { font-size: 1.05em; }
 
-/* Generic-model extraction-prompt editor (Settings → Connection → Model type). */
-.bh-textarea {
-    width: 100%;
-    box-sizing: border-box;
-    resize: vertical;
-    min-height: 90px;
-    font-family: var(--monoFontFamily, ui-monospace, monospace);
-    font-size: .82em;
-    line-height: 1.4;
-}
-.bh-charcount { font-size: .8em; opacity: .55; font-weight: normal; margin-left: 6px; }
-.bh-charcount.bh-over { color: #e26464; opacity: 1; font-weight: 600; }
-
 .beholder-panel {
     position: fixed;
     z-index: 9000;
