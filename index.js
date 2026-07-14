@@ -510,12 +510,29 @@ function getConnectionManagerService() {
     } catch { return null; }
 }
 
-/** Supported (openai / textgenerationwebui) connection profiles, or [] on any error. */
+/**
+ * Connection profiles for the picker. Prefers ST's getSupportedProfiles() (which
+ * filters to chat/text-completion types), but NEVER lets that filter — or one
+ * malformed profile that makes it THROW (it does `CONNECT_API_MAP[p.api].selected`
+ * with no guard, so a single profile with an unmapped api blows up the whole
+ * call) — zero out a list the user can see. Falls back to the raw
+ * connectionManager.profiles. Returns [] only when there genuinely are none.
+ */
 function listConnectionProfiles() {
+    let ctx;
+    try { ctx = getContext(); } catch { return []; }
+    const raw = ctx?.extensionSettings?.connectionManager?.profiles;
+    const rawList = Array.isArray(raw) ? raw : [];
     const svc = getConnectionManagerService();
-    if (!svc || typeof svc.getSupportedProfiles !== 'function') return [];
-    try { return svc.getSupportedProfiles() || []; }
-    catch { return []; }
+    if (svc && typeof svc.getSupportedProfiles === 'function') {
+        try {
+            const supported = svc.getSupportedProfiles();
+            if (Array.isArray(supported) && supported.length) return supported;
+        } catch (err) {
+            debugLog('getSupportedProfiles() threw — falling back to raw profiles:', err?.message);
+        }
+    }
+    return rawList;
 }
 
 /** Resolve a profile id to its record (from the SUPPORTED set), or null. */
@@ -2673,6 +2690,15 @@ jQuery(async () => {
     // Apply any previously-adopted auto-update onto MODEL_CONFIG before anything
     // reads model identity (cache check + auto-load below).
     applyAdoptedModel();
+    // One-shot connection diagnostic (logged plainly, not gated on verbose) so an
+    // empty connection-profile picker is debuggable from the console: is ST's
+    // Connection Manager reachable, and how many profiles will the picker list.
+    try {
+        console.log(LOG, 'connection manager:', {
+            available: !!getConnectionManagerService(),
+            profiles: listConnectionProfiles().length,
+        });
+    } catch (err) { debugLog('connection diagnostic failed:', err?.message); }
     renderPanel(getChatState().state);
     // Probe device readiness once at boot (GPU/disk/RAM/CPU) so the Local-model
     // card + Doctor vitals have real data, and evaluate the no-model banner.
