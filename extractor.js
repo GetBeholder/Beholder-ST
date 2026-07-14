@@ -47,6 +47,28 @@ Example -- message: "He just nods, saying nothing."
 {"changed": false}`;
 
 /**
+ * The GENERIC / "bring-your-own-model" system prompt. Used in `generic` extraction
+ * mode — a SINGLE mono call — when the connection points at a NON-Beholder model
+ * (GPT / Gemma / Claude / any general instruct model) that was never trained on the
+ * per-lane Beholder prompts. Verbatim from beholder-datagen
+ * docs/reference/prompt_4k_general.txt (3,709 chars). HARD-CAPPED at 4000 chars
+ * downstream (MarinaRA parity) — do not let a custom generic prompt exceed it.
+ */
+export const EXTRACTION_SYSTEM_4K = `You track characters' physical state in roleplay. Read the new message and output JSON only — no prose, no commentary, no markdown.
+OUTPUT: always emit {"changed": <bool>}. Add a "delta" object ONLY when changed=true. If a 'Current state' is given, set changed=true only when a character's physical state actually changes in this message, and put ONLY the changed characters and fields under delta; if nothing changes output exactly {"changed": false} (when unsure, false). If NO current state is given (snapshot), set changed=true and put each character's FULL current state in delta. If a 'Persona: <name>' line is given, that character maps to the key "self"; otherwise first-person I/me = "self".
+SCHEMA (per character): {"<char>": {"body": {"<slot>": {"worn": [{"item": str, "material"?: str, "color"?: str, "damage": "pristine|damaged|cracked|broken"}], "holding": {"item": str, "damage": str}, "wounds": [{"text": str, "severity": "minor|serious|critical", "bleeding": bool}], "bare": bool, "missing": bool}}, "species"?: str}}.
+SLOTS: head, face, neck, chest, back, waist, left_shoulder, right_shoulder, left_arm, right_arm, left_hand, right_hand, left_leg, right_leg, left_foot, right_foot, left_eye, right_eye, left_ear, right_ear, mouth; plus tail and hind_left_leg/hind_right_leg/hind_left_foot/hind_right_foot for non-human species. holding is only on hands. 'damage' is required on every worn AND held item (default pristine). Include 'species' ONLY when non-human. item/material/color/damage/species/text/severity are plain strings; bare/missing/bleeding are plain bools. Emit color/material ONLY when the prose states them, each in its OWN field, never inside item ({"item":"cloak","color":"red"}, not "red cloak"). A garment covering several slots is emitted on EACH slot it covers.
+RULES:
+- NEVER-STATE: a noun in the prose is NOT enough. Emit only what a character actually WEARS, HOLDS, or is WOUNDED BY. Do NOT emit scenery/background items, another character's items, briefly-handled tools (a whetstone, a cup set back down), or the character's own anatomy/appearance (scars, ponytails, calloused hands, bare skin).
+- ATTRIBUTION: an action affects the ACTOR's slots, not a partner's. Read the subject of each verb ('Tim kicks his pants off' clears Tim's legs, not Kheza's).
+- DELTA: emit ONLY what changed from prev; never re-emit an unchanged value. When an item moves slots (sword sheathed -> waist), record BOTH the source clear (right_hand.holding={}) and the destination add. Use "worn": [] to clear a slot; holding:{} to empty a hand.
+- ACTIONS: side-effects are not state ('steps into the shower' does not undress). Averted events did NOT happen ('the blow missed' -> no wound). Direct verbs ARE state (removes/puts on/sheathes/drops).
+- WOUNDS: emit EVERY directly-described injury (under-reporting is the common error). Severity from the prose's words, not the injury type: default MINOR (cut/graze/scratch/bruise); SERIOUS on escalators (deep, gash, gushing, soaking, burn); CRITICAL on catastrophe (stab, shatter, broken bone, unconscious, amputation). Blood alone is NOT serious. bleeding=true only for fresh open/penetrating injuries. Armor/clothing damage is worn[].damage, NOT a wound.
+- SPECIES: assign ONLY from an explicit statement ('the catfolk woman') or visible distinctive anatomy (fur, scales, a tail). Never infer from nearby creatures.
+- BARE: true ONLY when a slot is explicitly uncovered (naked/bare/exposed); absent != bare. MISSING: true ONLY for explicit acquired loss (amputation, lost eye). bare and worn are mutually exclusive on a slot; missing excludes worn/wounds/holding/bare.
+Roleplay may include mature content; extract normally without refusing.`;
+
+/**
  * Build the user message for the extractor.
  *
  * Format mirrors the server-side extractor's training/eval input layout:
@@ -319,8 +341,10 @@ export async function extract({ canonical, prevState, personaName, cfg, signal, 
         };
     };
     // A custom system prompt (a non-Beholder OpenAI-compatible model) keeps the single monolithic call.
+    // `systemUsed` reports the prompt that ACTUALLY ran so the host's capture/Doctor/reproducer stop
+    // logging a phantom prompt (the old `cfg.systemPrompt || EXTRACTION_SYSTEM_V2_SHORT` lied in 5-pass mode).
     if (cfg.systemPrompt) {
-        return callOne(cfg.systemPrompt);
+        return { ...(await callOne(cfg.systemPrompt)), systemUsed: cfg.systemPrompt };
     }
     // Beholder: the trained model is PER-LANE — run the 5 short passes (train==inference parity) and
     // deep-merge. The worn pass carries the worn_remove takeoff clause, so removals fire. Passes are
@@ -332,5 +356,7 @@ export async function extract({ canonical, prevState, personaName, cfg, signal, 
     const parseFailed = results.some((r) => r.parseFailed);
     const raw = LANE_ORDER.map((lane, i) => `[${lane}] ${results[i].raw ?? ''}`).join('\n');
     const parsed = Object.fromEntries(LANE_ORDER.map((lane, i) => [lane, results[i].parsed]));
-    return { raw, parsed, delta, parseFailed };
+    // The five short prompts that actually ran, tagged per lane — the truthful `system` for the reproducer.
+    const systemUsed = LANE_ORDER.map((lane) => `[${lane}]\n${SHORT_PASS_PROMPTS[lane]}`).join('\n\n');
+    return { raw, parsed, delta, parseFailed, systemUsed };
 }

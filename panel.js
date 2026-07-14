@@ -465,7 +465,7 @@ export function mountPanel({
     settings, save, onClose, onReopen, onBackfillRun,
     getState, getCapture, getSettings, saveSettings,
     probeEndpoint, getDoctorVitals, clearChatState,
-    listConnectionProfiles, connectionManagerAvailable,
+    listConnectionProfiles, connectionManagerAvailable, defaultGenericPrompt,
     getLocks, setLock, getUserEdited, markUserEdited, applyUserEdit,
     getCharacters, addAlias, removeAlias, setCharHidden, setCharOrder,
     // ── Browser-model (local WebLLM) lifecycle bindings, supplied by index.js ──
@@ -513,7 +513,7 @@ export function mountPanel({
         rerender: () => renderPanel(lastState),
         getSettings, saveSettings, getCapture,
         probeEndpoint, getDoctorVitals, clearChatState,
-        listConnectionProfiles, connectionManagerAvailable,
+        listConnectionProfiles, connectionManagerAvailable, defaultGenericPrompt,
         getLocks, setLock, getUserEdited, markUserEdited, applyUserEdit,
         getCharacters, addAlias, removeAlias, setCharHidden, setCharOrder,
         setDollLayout,

@@ -52,6 +52,7 @@ import {
 import {
     extract,
     EXTRACTION_SYSTEM_V2_SHORT,
+    EXTRACTION_SYSTEM_4K,
     setExtractConcurrency,
 } from './extractor.js';
 import { SHORT_PASS_PROMPTS, LANE_ORDER } from './short_pass_prompts.js';
@@ -102,6 +103,18 @@ const DEFAULT_SETTINGS = {
     // server, which makes the outbound call). When set AND resolvable it WINS over
     // the custom endpoint and the browser model (see getActiveTransport). '' = off.
     connectionProfileId: '',
+    // ─── Per-connection extraction mode (model-blind fix) ───────────────────
+    // The extension can't know what model sits behind a custom endpoint or a
+    // connection profile — only the user does. So the prompt STRATEGY is declared
+    // per connection: 'beholder' = the 5 trained short-pass prompts (a Beholder
+    // model); 'generic' = ONE mono call with a general-model prompt (default the
+    // 4k prompt, capped 4000 chars) for GPT/Gemma/Claude/etc. The browser model is
+    // always 'beholder' (you can't run a general model in the Beholder bundle).
+    endpointMode: 'beholder',               // custom endpoint: 'beholder' | 'generic'
+    endpointGenericPrompt: EXTRACTION_SYSTEM_4K,
+    // Per-profile mode, keyed by profile id: { [profileId]: { mode, prompt } }.
+    // Lazily populated when a profile is set to 'generic'.
+    profileModes: {},
     // In-browser WebLLM model toggle. `enabled` is flipped on by a successful
     // Download / Enable in the Local-model card and off by Disable.
     // `fallbackToBrowser` is the §9.4 advanced "fall back to the browser model if
@@ -580,6 +593,37 @@ function resolveProfileTransport() {
     });
 }
 
+// ─── Per-connection extraction mode → systemPrompt (model-blind fix) ────────
+// The ACTIVE connection declares whether its model is Beholder (5 short passes)
+// or a general model (one mono call with the 4k prompt). Resolve it WITHOUT
+// building a transport — getActiveTransport() calls getSettings(), so calling it
+// here would recurse — by mirroring the same precedence directly off settings.
+function resolveExtractionMode() {
+    const s = getSettings();
+    const profileId = (s.connectionProfileId || '').trim();
+    if (profileId && findConnectionProfile(profileId)) {
+        const m = (s.profileModes && s.profileModes[profileId]) || {};
+        return { mode: m.mode === 'generic' ? 'generic' : 'beholder', prompt: m.prompt || '' };
+    }
+    if ((s.endpoint || '').trim()) {
+        return { mode: s.endpointMode === 'generic' ? 'generic' : 'beholder', prompt: s.endpointGenericPrompt || '' };
+    }
+    return { mode: 'beholder', prompt: '' };   // browser model is always beholder
+}
+
+// The cfg handed to the engine/extractor: the live settings PLUS a resolved
+// `systemPrompt`. Empty in beholder mode → extractor runs the 5 short passes; the
+// generic prompt (capped 4000 chars) in generic mode → extractor runs one mono
+// call. getSettings() must keep returning the LIVE object (the UI mutates it in
+// place), so the DERIVED systemPrompt lives only on this per-call copy.
+function getEngineConfig() {
+    const { mode, prompt } = resolveExtractionMode();
+    return {
+        ...getSettings(),
+        systemPrompt: mode === 'generic' ? String(prompt || EXTRACTION_SYSTEM_4K).slice(0, 4000) : '',
+    };
+}
+
 /**
  * §9.4 transport precedence. Returns the transport to use for this pipeline
  * entry, or null when no model is active ("inactive" → the no-model banner):
@@ -642,7 +686,9 @@ function surfaceExtractionFailure(err) {
 // that historically lived inline in processMessage now live in host.render /
 // host.onExtraction so the net behavior is unchanged (Phase-2 BEHAVIOR-IDENTICAL).
 const hostAdapter = {
-    getSettings: () => getSettings(),
+    // The engine reads cfg.systemPrompt to pick 5-pass vs generic-mono; hand it the
+    // resolved engine config (live settings + derived systemPrompt), NOT raw settings.
+    getSettings: () => getEngineConfig(),
     loadState: () => getChatState().state,
     saveState: (s) => setChatState(s),
     getLocks: () => getLocks(),
@@ -1111,7 +1157,28 @@ function getDoctorVitals() {
     // Vitals are USER-FACING (copied into bug reports) — show only what a user or
     // support can act on: what's running, where, versions, is it on. No internal
     // jargon (prompt-pass names, schema axes) and no free schematic detail.
-    const customPrompt = !!(settings.systemPrompt && String(settings.systemPrompt).trim());
+    // Per-connection extraction mode (model-blind fix): report the ACTIVE
+    // connection's prompt strategy and warn on a likely mismatch, so a wrong
+    // pairing is visible at a glance instead of silently producing garbage.
+    const extMode = resolveExtractionMode();
+    const activeModelId = browserActive ? (MODEL_CONFIG?.modelId || '')
+        : profileActive ? (profileMeta.modelId || profileMeta.profileName || '')
+        : (settings.model || '');
+    const looksBeholder = /beholder/i.test(String(activeModelId));
+    let extDot = 'ok';
+    let extValue;
+    if (extMode.mode === 'generic') {
+        const gp = String(extMode.prompt || EXTRACTION_SYSTEM_4K);
+        extValue = `generic — mono prompt (${Math.min(gp.length, 4000)}/4000 chars)`;
+        if (looksBeholder) { extDot = 'warn'; extValue += ' · model looks like Beholder — 5-pass is probably right'; }
+        else if (gp.length > 4000) { extDot = 'warn'; extValue += ' · prompt >4000, truncated'; }
+    } else {
+        extValue = 'Beholder 5-pass';
+        if (!browserActive && activeModelId && !looksBeholder) {
+            extDot = 'warn';
+            extValue += ` · model <code>${esc(activeModelId)}</code> doesn't look like Beholder`;
+        }
+    }
     // Device + performance rows only matter for the in-browser model; when a custom
     // endpoint does the extraction they're just noise, so hide them there.
     const usingEndpoint = transport && !browserActive;
@@ -1123,8 +1190,7 @@ function getDoctorVitals() {
         settings.validator?.enabled !== false
             ? { dot: 'ok', label: 'Validator', value: 'Active' }
             : { dot: 'warn', label: 'Validator', value: 'Off' },
-        { dot: customPrompt ? 'warn' : 'ok', label: 'System prompt',
-            value: customPrompt ? 'custom (default overridden)' : 'default' },
+        { dot: extDot, label: 'Extraction', value: extValue },
         { dot: 'ok', label: 'Extension', value: `<code>${esc(EXTENSION_VERSION)}</code>` },
         { dot: 'ok', label: 'SillyTavern', value: `<code>${esc(stVersion)}</code>` },
         { dot: 'ok', label: 'Browser / OS', value: `<code>${esc(ua)}</code> · ${esc(os)}` },
@@ -1360,7 +1426,7 @@ export async function seedFromCards({ force = false } = {}) {
             try {
                 const canonical = normalize(chunk, src.personaName);
                 const result = await extract({
-                    canonical, prevState: {}, personaName: src.personaName, cfg: settings, transport,
+                    canonical, prevState: {}, personaName: src.personaName, cfg: getEngineConfig(), transport,
                 });
                 merged = applyDelta(merged, result.delta || {});
                 anyOk = true;
@@ -2657,6 +2723,9 @@ jQuery(async () => {
         listConnectionProfiles: () => listConnectionProfiles()
             .map(p => ({ id: p.id, name: p.name, api: p.api, model: p.model })),
         connectionManagerAvailable: () => !!getConnectionManagerService(),
+        // The 4k generic-model prompt (default for 'Other model' extraction mode) so
+        // the Settings UI can pre-fill / reset the generic-prompt editor.
+        defaultGenericPrompt: EXTRACTION_SYSTEM_4K,
         getDoctorVitals,
         clearChatState: () => {
             setChatState({});

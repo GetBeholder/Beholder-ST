@@ -145,7 +145,10 @@ export class BeholderEngine {
         const turn = {
             messageId,
             canonical,
-            system: cfg.systemPrompt || EXTRACTION_SYSTEM_V2_SHORT,
+            // The prompt(s) that ACTUALLY ran (5 tagged lane prompts in beholder mode,
+            // the mono prompt in generic mode) — NOT a guessed default. extract()
+            // reports it via systemUsed; the old fallback lied in 5-pass mode.
+            system: result.systemUsed || cfg.systemPrompt || EXTRACTION_SYSTEM_V2_SHORT,
             user: buildUserMessage(canonical, prevForExtractor, personaName),
             raw: result.raw,
             parsed: result.parsed,
@@ -231,7 +234,7 @@ export class BeholderEngine {
         host.onExtraction?.({
             messageId: 'note',
             canonical,
-            system: cfg.systemPrompt || EXTRACTION_SYSTEM_V2_SHORT,
+            system: result.systemUsed || cfg.systemPrompt || EXTRACTION_SYSTEM_V2_SHORT,
             user: buildUserMessage(canonical, prevForExtractor, personaName),
             raw: result.raw,
             parsed: result.parsed,

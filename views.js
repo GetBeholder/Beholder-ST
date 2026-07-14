@@ -341,6 +341,13 @@ function buildSettingsView($body) {
     const epSet = (s.endpoint || '').trim() !== '';
     const profileId = (s.connectionProfileId || '').trim();
     const profileSet = profileId !== '';
+    // Per-connection extraction mode (model-blind fix): 'beholder' (5-pass) vs
+    // 'generic' (one mono prompt for a general model). endpoint carries its own;
+    // profiles carry one per id. defGeneric = the 4k default prompt for the editor.
+    const defGeneric = ctx?.defaultGenericPrompt || '';
+    const epMode = s.endpointMode === 'generic' ? 'generic' : 'beholder';
+    const pmode = (s.profileModes || {})[profileId] || {};
+    const pMode = pmode.mode === 'generic' ? 'generic' : 'beholder';
     // Connection profiles (ST server-side proxy path). Feature-detected — older ST
     // (no Connection Manager) returns [] / false, and we show a note instead.
     const profiles = (typeof ctx?.listConnectionProfiles === 'function' ? ctx.listConnectionProfiles() : []) || [];
@@ -395,6 +402,18 @@ function buildSettingsView($body) {
                             <select id="bhp-profile" class="bh-select">${profileOpts}</select>
                             ${profileNote ? `<small style="opacity:.7">${profileNote}</small>` : ''}
                         </div>
+                        <div class="bh-field" id="bhp-profile-modefield" ${profileSet ? '' : 'hidden'}>
+                            <label for="bhp-profile-mode">Model type</label>
+                            <select id="bhp-profile-mode" class="bh-select">
+                                <option value="beholder" ${pMode !== 'generic' ? 'selected' : ''}>Beholder — the trained extractor (5-pass)</option>
+                                <option value="generic" ${pMode === 'generic' ? 'selected' : ''}>Other model — single prompt</option>
+                            </select>
+                            <small style="opacity:.7">What model does <b>this profile</b> point at? Beholder → 5-pass; anything else → one compact prompt.</small>
+                        </div>
+                        <div class="bh-field bh-generic-wrap" id="bhp-profile-genericwrap" ${(profileSet && pMode === 'generic') ? '' : 'hidden'}>
+                            <label for="bhp-profile-generic">Extraction prompt for the general model <span class="bh-charcount" id="bhp-profile-genericcount"></span></label>
+                            <textarea id="bhp-profile-generic" class="bh-input bh-textarea" rows="6" placeholder="max 4000 chars">${esc(pmode.prompt || defGeneric)}</textarea>
+                        </div>
                     </div>
                 </details>
 
@@ -410,6 +429,7 @@ function buildSettingsView($body) {
                             <li class="bh-con">Slower per turn than a dedicated server</li>
                             <li class="bh-con">One-time download per browser · uses some GPU memory</li>
                         </ul>
+                        <small class="bh-help" style="opacity:.6; display:block; margin-bottom:6px;">Model type: <b>Beholder (5-pass)</b> — fixed (the browser bundle only runs the Beholder model).</small>
                         <div class="bh-localmodel-card" id="bhp-lmcard"></div>
                     </div>
                 </details>
@@ -441,6 +461,18 @@ function buildSettingsView($body) {
                         <div class="bh-field">
                             <label for="bhp-key">API key <i style="opacity:.5">(optional)</i></label>
                             <input id="bhp-key" class="bh-input" type="password" value="${esc(s.apiKey)}" placeholder="blank for local servers">
+                        </div>
+                        <div class="bh-field">
+                            <label for="bhp-endpoint-mode">Model type</label>
+                            <select id="bhp-endpoint-mode" class="bh-select">
+                                <option value="beholder" ${epMode !== 'generic' ? 'selected' : ''}>Beholder — the trained extractor (5-pass)</option>
+                                <option value="generic" ${epMode === 'generic' ? 'selected' : ''}>Other model — GPT / Gemma / Claude / … (single prompt)</option>
+                            </select>
+                            <small style="opacity:.7">Pick <b>Beholder</b> only if this endpoint serves the Beholder model. Any general model → <b>Other</b> (one compact prompt instead of the 5 trained passes).</small>
+                        </div>
+                        <div class="bh-field bh-generic-wrap" id="bhp-endpoint-genericwrap" ${epMode === 'generic' ? '' : 'hidden'}>
+                            <label for="bhp-endpoint-generic">Extraction prompt for the general model <span class="bh-charcount" id="bhp-endpoint-genericcount"></span></label>
+                            <textarea id="bhp-endpoint-generic" class="bh-input bh-textarea" rows="6" placeholder="System prompt for the general model (max 4000 chars)">${esc(s.endpointGenericPrompt || defGeneric)}</textarea>
                         </div>
                         <div class="bh-row-actions">
                             <button class="bh-btn bh-btn-primary" id="bhp-test"><i class="fa-solid fa-bolt"></i> Test connection</button>
@@ -543,6 +575,48 @@ function buildSettingsView($body) {
     });
     $body.find('#bhp-model').on('change', function () { save({ model: this.value.trim() }); });
     $body.find('#bhp-key').on('change', function () { save({ apiKey: this.value }); });
+
+    // ── Per-connection extraction mode (Beholder 5-pass vs generic single prompt) ──
+    const MODE_CAP = 4000;
+    const setCount = (sel, len) => $body.find(sel).text(`${len}/${MODE_CAP}`).toggleClass('bh-over', len > MODE_CAP);
+
+    // Custom endpoint: its own mode + generic prompt.
+    const syncEndpointMode = () => {
+        const gen = $body.find('#bhp-endpoint-mode').val() === 'generic';
+        $body.find('#bhp-endpoint-genericwrap').prop('hidden', !gen);
+        setCount('#bhp-endpoint-genericcount', ($body.find('#bhp-endpoint-generic').val() || '').length);
+    };
+    $body.find('#bhp-endpoint-mode').on('change', function () { save({ endpointMode: this.value }); syncEndpointMode(); });
+    $body.find('#bhp-endpoint-generic')
+        .on('input', function () { setCount('#bhp-endpoint-genericcount', this.value.length); })
+        .on('change', function () { save({ endpointGenericPrompt: this.value }); });
+    syncEndpointMode();
+
+    // Connection profile: mode is stored PER profile id and reflects the selected one.
+    const saveProfileMode = (patch) => {
+        const id = ($body.find('#bhp-profile').val() || '').trim();
+        if (!id) return;
+        const modes = { ...(ctx.getSettings().profileModes || {}) };
+        modes[id] = { ...(modes[id] || {}), ...patch };
+        save({ profileModes: modes });
+    };
+    const syncProfileMode = () => {
+        const id = ($body.find('#bhp-profile').val() || '').trim();
+        const pm = (ctx.getSettings().profileModes || {})[id] || {};
+        const mode = pm.mode === 'generic' ? 'generic' : 'beholder';
+        $body.find('#bhp-profile-modefield').prop('hidden', !id);
+        $body.find('#bhp-profile-mode').val(mode);
+        $body.find('#bhp-profile-genericwrap').prop('hidden', !(id && mode === 'generic'));
+        $body.find('#bhp-profile-generic').val(pm.prompt || defGeneric);
+        setCount('#bhp-profile-genericcount', ($body.find('#bhp-profile-generic').val() || '').length);
+    };
+    $body.find('#bhp-profile-mode').on('change', function () { saveProfileMode({ mode: this.value }); syncProfileMode(); });
+    $body.find('#bhp-profile-generic')
+        .on('input', function () { setCount('#bhp-profile-genericcount', this.value.length); })
+        .on('change', function () { saveProfileMode({ prompt: this.value }); });
+    // The profile <select> already has a change handler above; add mode-sync on top.
+    $body.find('#bhp-profile').on('change', syncProfileMode);
+    syncProfileMode();
     $body.find('#bhp-inferred').on('change', function () { save({ inferredColors: this.checked }); });
     $body.find('#bhp-validator').on('change', function () {
         save({ validator: { enabled: this.checked } });
