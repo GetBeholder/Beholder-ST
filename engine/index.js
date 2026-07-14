@@ -5,6 +5,9 @@
 // here imports a specific frontend, so the same engine ships everywhere.
 export { BeholderEngine } from './engine.js';
 export { RemoteOpenAITransport } from './transport.js';
+// Host-proxied transport (SillyTavern connection profiles). Host-agnostic: the
+// server-side proxy call is injected, so re-exporting it pulls no SillyTavern.
+export { STConnectionProfileTransport } from './st-profile-transport.js';
 // HostAdapter + InferenceTransport are JSDoc contracts (host.js / transport.js);
 // they have no runtime surface to export.
 

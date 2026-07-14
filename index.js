@@ -67,6 +67,7 @@ import { wireNoteBox } from './views.js';
 import {
     BeholderEngine,
     RemoteOpenAITransport,
+    STConnectionProfileTransport,
     WebLLMTransport,
     MODEL_CONFIG,
     isModelConfigured,
@@ -96,6 +97,11 @@ const DEFAULT_SETTINGS = {
     endpoint: '',                           // '' = browser model; URL = override
     model: 'ChatML',                        // `model` field sent to a custom endpoint; operator default
     apiKey: '',
+    // SillyTavern connection-profile id. Non-empty = route extraction through ST's
+    // server-side Connection Manager (no CORS: the browser talks only to the ST
+    // server, which makes the outbound call). When set AND resolvable it WINS over
+    // the custom endpoint and the browser model (see getActiveTransport). '' = off.
+    connectionProfileId: '',
     // In-browser WebLLM model toggle. `enabled` is flipped on by a successful
     // Download / Enable in the Local-model card and off by Disable.
     // `fallbackToBrowser` is the §9.4 advanced "fall back to the browser model if
@@ -483,20 +489,85 @@ function recordVitalsTurn(turn) {
     if (vitalsTurns.length > VITALS_TURNS_LIMIT) vitalsTurns.shift();
 }
 
+// ─── SillyTavern Connection Manager bridge ──────────────────────────────────
+// Extraction can route through ST's server-side Connection Manager instead of a
+// direct browser fetch. The browser then talks ONLY to the ST server (same
+// origin ⇒ no CORS, no mixed-content, no WebGPU secure-context requirement) and
+// the ST server makes the outbound call to the model host — the same path the
+// user's main RP model already uses. Requires ST ≥ 1.12.6 (ConnectionManager-
+// RequestService); every access is feature-detected so older ST just falls back.
+
+/** The ConnectionManagerRequestService, or null when unavailable/disabled. */
+function getConnectionManagerService() {
+    try {
+        const ctx = getContext();
+        const svc = ctx?.ConnectionManagerRequestService;
+        if (!svc || typeof svc.sendRequest !== 'function') return null;
+        // The Connection Manager ships as a built-in extension that can be disabled.
+        const disabled = ctx?.extensionSettings?.disabledExtensions;
+        if (Array.isArray(disabled) && disabled.includes('connection-manager')) return null;
+        return svc;
+    } catch { return null; }
+}
+
+/** Supported (openai / textgenerationwebui) connection profiles, or [] on any error. */
+function listConnectionProfiles() {
+    const svc = getConnectionManagerService();
+    if (!svc || typeof svc.getSupportedProfiles !== 'function') return [];
+    try { return svc.getSupportedProfiles() || []; }
+    catch { return []; }
+}
+
+/** Resolve a profile id to its record (from the SUPPORTED set), or null. */
+function findConnectionProfile(profileId) {
+    if (!profileId) return null;
+    return listConnectionProfiles().find(p => p && p.id === profileId) || null;
+}
+
+// The host binding injected into STConnectionProfileTransport: send a proxied
+// request through the selected connection profile. Fresh service lookup each call
+// so a mid-session enable/disable of the Connection Manager is honored.
+function sendViaConnectionProfile(profileId, messages, maxTokens, custom, overridePayload) {
+    const svc = getConnectionManagerService();
+    if (!svc) throw new Error('SillyTavern Connection Manager unavailable');
+    return svc.sendRequest(profileId, messages, maxTokens, custom, overridePayload);
+}
+
+// Build the profile transport when a profile is selected AND still resolvable.
+// Rebuilt per call (cheap) so a profile switch / deletion is picked up at once.
+function resolveProfileTransport() {
+    const profileId = (getSettings().connectionProfileId || '').trim();
+    if (!profileId) return null;
+    if (!findConnectionProfile(profileId)) return null;   // deleted / CM gone → fall through
+    return new STConnectionProfileTransport({
+        profileId,
+        sendRequest: sendViaConnectionProfile,
+        getProfileMeta: () => {
+            const p = findConnectionProfile(profileId);
+            return p ? { name: p.name, model: p.model, api: p.api } : null;
+        },
+    });
+}
+
 /**
  * §9.4 transport precedence. Returns the transport to use for this pipeline
  * entry, or null when no model is active ("inactive" → the no-model banner):
  *
- *   1. A non-empty custom endpoint ALWAYS wins (the advanced override).
- *   2. else the browser model, only when it's enabled AND loaded/ready.
- *   3. else null → inactive (caller early-returns unchanged state + banner).
+ *   1. A SillyTavern connection profile (when selected AND resolvable) WINS — the
+ *      server-side proxy path that dodges CORS / secure-context problems.
+ *   2. else a non-empty custom endpoint (the advanced direct-fetch override).
+ *   3. else the browser model, only when it's enabled AND loaded/ready.
+ *   4. else null → inactive (caller early-returns unchanged state + banner).
  *
- * RemoteOpenAITransport is rebuilt each call (cheap, idempotent) so a runtime
- * endpoint edit is honored without caching a stale transport. The WebLLM
- * transport is the persistent singleton when returned.
+ * The profile + remote transports are rebuilt each call (cheap, idempotent) so a
+ * runtime profile/endpoint edit is honored without caching a stale transport. The
+ * WebLLM transport is the persistent singleton when returned.
  */
 function getActiveTransport() {
     const settings = getSettings();
+    // (1) A selected, resolvable connection profile wins outright.
+    const profileTransport = resolveProfileTransport();
+    if (profileTransport) return profileTransport;
     const ep = (settings.endpoint || '').trim();
     const browserReady = !!(settings.browserModel?.enabled
         && webllmTransport
@@ -917,10 +988,13 @@ function getDoctorVitals() {
     // The active transport is reported as a KIND only — never the endpoint URL —
     // so this row is safe regardless of where the vitals are surfaced.
     const transport = getActiveTransport();
-    const browserActive = transport && transport === webllmTransport;
-    const transportKind = transport
-        ? (browserActive ? 'Browser model (WebLLM)' : 'Custom endpoint')
-        : 'inactive';
+    const backend = transport?.status?.().backend;
+    const browserActive = backend === 'webllm';
+    const profileActive = backend === 'st-connection-profile';
+    const transportKind = !transport ? 'inactive'
+        : browserActive ? 'Browser model (WebLLM)'
+        : profileActive ? 'SillyTavern connection'
+        : 'Custom endpoint';
     const transportRow = {
         dot: transport ? 'ok' : 'warn',
         label: 'Active transport',
@@ -955,9 +1029,13 @@ function getDoctorVitals() {
     // Show the model for the ACTIVE path only: the in-browser model when it's live,
     // otherwise the name configured for the custom endpoint. (Two "model" rows —
     // browser + configured — was confusing; fold to the one that's actually in use.)
+    const profileMeta = profileActive ? (transport.status?.() || {}) : {};
     const modelRow = browserActive
         ? { dot: configured ? 'ok' : 'warn', label: 'Model',
             value: configured ? `<code>${esc(modelId)}</code> · in-browser` : 'not downloaded yet' }
+        : profileActive
+        ? { dot: 'ok', label: 'Model',
+            value: `${profileMeta.modelId ? `<code>${esc(profileMeta.modelId)}</code>` : (profileMeta.profileName ? esc(profileMeta.profileName) : 'profile')} · SillyTavern connection` }
         : { dot: settings.model ? 'ok' : 'warn', label: 'Model',
             value: settings.model ? `<code>${esc(settings.model)}</code> · endpoint` : 'set one in Settings' };
 
@@ -1933,17 +2011,22 @@ function setEndpointConn(next) {
 // marking it down.
 function noteEndpointExtraction(ok) {
     const t = getActiveTransport();
-    if (!t || t === webllmTransport) return;
+    // Only the DIRECT custom-endpoint transport is tracked by endpointConn. A
+    // profile (server-side proxy) or browser-model failure must not re-probe /
+    // mark the unrelated custom endpoint.
+    if (t?.status?.().backend !== 'remote-openai') return;
     if (ok) setEndpointConn('ok');
     else probeEndpoint().catch(() => {});
 }
-// A USABLE extractor exists when the browser model is the active transport, or a
-// custom endpoint is active and not proven-down. Drives the no-model banner: with
-// no usable extractor, tracking can't run, so the banner surfaces that state.
+// A USABLE extractor exists when a connection profile or the browser model is the
+// active transport, or a custom endpoint is active and not proven-down. Drives the
+// no-model banner: with no usable extractor, tracking can't run, so the banner
+// surfaces that state. Only the direct custom-endpoint transport is gated on
+// endpointConn — a profile/browser transport is usable on its own.
 function hasUsableExtractor() {
     const t = getActiveTransport();
     if (!t) return false;
-    if (t !== webllmTransport && endpointConn === 'down') return false;
+    if (t.status?.().backend === 'remote-openai' && endpointConn === 'down') return false;
     return true;
 }
 
@@ -1967,6 +2050,19 @@ function refreshNoModelBanner() {
     if (hasUsableExtractor()) { setNoModelBannerFn(null); return; }
 
     const settings = getSettings();
+    // A connection profile is selected but couldn't be resolved (deleted, or the
+    // Connection Manager is disabled / older than ST 1.12.6). Say so plainly — the
+    // user picked this path on purpose, so don't silently fall through to another.
+    if ((settings.connectionProfileId || '').trim() !== '') {
+        setNoModelBannerFn({
+            cause: 'profile-unavailable',
+            copy: "The selected SillyTavern connection isn't available — it may have been "
+                + 'deleted, or your SillyTavern is older than 1.12.6. Pick another connection '
+                + 'in Beholder’s Settings, or set up a custom endpoint / the browser model.',
+            actions: [{ id: 'profile', label: 'Open connection settings' }],
+        });
+        return;
+    }
     const ep = (settings.endpoint || '').trim();
     // Endpoint set but nothing usable: it's proven down AND there's no browser model
     // to fall back to (else hasUsableExtractor above would have returned). The hot
@@ -2030,6 +2126,8 @@ function onBannerAction(id) {
     // silent background downloads.
     const opts = id === 'enable'
         ? { focus: 'model', startDownload: getBrowserModelState() === 'not-downloaded' }
+        : id === 'profile'
+        ? { focus: 'profile' }
         : { focus: 'endpoint' };
     try {
         if (typeof openSettingsView === 'function' && openSettingsView !== NOOP) {
@@ -2494,6 +2592,12 @@ jQuery(async () => {
             refreshBrowserCard();
         },
         probeEndpoint,
+        // SillyTavern connection profiles (server-side proxy path). The Settings
+        // view lists these and lets the user pick one; availability is feature-
+        // detected so older ST just shows an explanatory note.
+        listConnectionProfiles: () => listConnectionProfiles()
+            .map(p => ({ id: p.id, name: p.name, api: p.api, model: p.model })),
+        connectionManagerAvailable: () => !!getConnectionManagerService(),
         getDoctorVitals,
         clearChatState: () => {
             setChatState({});

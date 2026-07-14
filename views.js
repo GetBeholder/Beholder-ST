@@ -175,6 +175,18 @@ export function openView(name, opts) {
             $ep.trigger('focus');
         }, 60);
     }
+    // The "profile unavailable" banner's action lands here: expand the SillyTavern-
+    // connection option (collapsing the others) and focus its profile picker.
+    if (name === 'settings' && opts?.focus === 'profile') {
+        $view.find('#bhp-opt-browser').removeAttr('open');
+        $view.find('#bhp-opt-endpoint').removeAttr('open');
+        $view.find('#bhp-opt-profile').prop('open', true);
+        const $sel = $view.find('#bhp-profile');
+        setTimeout(() => {
+            $sel.length && $sel[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+            $sel.trigger('focus');
+        }, 60);
+    }
     // The no-model banner's "Download / Set up browser model" action lands here:
     // scroll to the Local-model card and (when nothing's downloaded yet) auto-start
     // the download so its progress is actually visible.
@@ -327,15 +339,66 @@ function wireCharDrag($body) {
 function buildSettingsView($body) {
     const s = ctx?.getSettings?.() || {};
     const epSet = (s.endpoint || '').trim() !== '';
+    const profileId = (s.connectionProfileId || '').trim();
+    const profileSet = profileId !== '';
+    // Connection profiles (ST server-side proxy path). Feature-detected — older ST
+    // (no Connection Manager) returns [] / false, and we show a note instead.
+    const profiles = (typeof ctx?.listConnectionProfiles === 'function' ? ctx.listConnectionProfiles() : []) || [];
+    const cmAvailable = typeof ctx?.connectionManagerAvailable === 'function'
+        ? ctx.connectionManagerAvailable() : profiles.length > 0;
+    const profileKnown = profiles.some(p => p.id === profileId);
+    // Honest label: a selected-but-unresolvable profile (deleted / CM off) is NOT
+    // active — extraction falls through to the endpoint / browser model.
+    const activeMode = (profileSet && profileKnown) ? 'SillyTavern connection'
+        : profileSet ? 'SillyTavern connection (unavailable)'
+        : epSet ? 'Custom endpoint' : 'In-browser model';
+    // Options: none + each supported profile. A set-but-missing id (deleted profile)
+    // still shows, flagged, so the user sees what's configured and can change it.
+    const profileOpts = ['<option value="">— none (use another option below) —</option>']
+        .concat(profileSet && !profileKnown
+            ? [`<option value="${esc(profileId)}" selected>(unavailable) ${esc(profileId)}</option>`] : [])
+        .concat(profiles.map(p =>
+            `<option value="${esc(p.id)}" ${p.id === profileId ? 'selected' : ''}>${esc(p.name || p.id)}</option>`))
+        .join('');
+    const profileNote = !cmAvailable
+        ? 'Needs SillyTavern 1.12.6+ with the Connection Manager enabled.'
+        : profiles.length === 0
+            ? 'No connection profiles yet — create one in ST’s <b>API Connections</b> (a Chat Completion profile pointing at your Beholder model), then reopen this.'
+            : '';
     $body.html(`
         <details class="bh-vsection" open>
             <summary><i class="fa-solid fa-plug"></i> Connection</summary>
             <div class="bh-vsection-body">
                 <p class="bh-help" style="margin:0;">Beholder runs a small extractor model. Pick how to run it — a
-                   <b>custom endpoint always wins</b> when set; otherwise the in-browser model is used. Unfold an option to set it up.</p>
-                <div class="bh-conn-active">Active now: <b id="bhp-active-mode">${epSet ? 'Custom endpoint' : 'In-browser model'}</b></div>
+                   <b>SillyTavern connection wins</b> when set, then a custom endpoint, otherwise the in-browser model.
+                   Unfold an option to set it up.</p>
+                <div class="bh-conn-active">Active now: <b id="bhp-active-mode">${activeMode}</b></div>
 
-                <details class="bh-conn-opt" id="bhp-opt-browser" ${epSet ? '' : 'open'}>
+                <details class="bh-conn-opt" id="bhp-opt-profile" ${profileSet ? 'open' : ''}>
+                    <summary>
+                        <span class="bh-conn-opt-title"><i class="fa-solid fa-tower-broadcast"></i> SillyTavern connection</span>
+                        <span class="bh-conn-tag bh-conn-tag-easy">recommended · no CORS</span>
+                    </summary>
+                    <div class="bh-conn-opt-body">
+                        <ul class="bh-proscons">
+                            <li class="bh-pro">Routes through SillyTavern's server — works when ST and your model server are on different machines (no browser CORS)</li>
+                            <li class="bh-pro">No in-browser GPU needed — ideal for remote ST over http / VPN</li>
+                            <li class="bh-pro">Reuses a saved ST connection profile — the same path your main model uses</li>
+                            <li class="bh-con">Needs a connection profile set up in ST (API Connections)</li>
+                        </ul>
+                        <p class="bh-help" style="opacity:.7; font-size:.85em; margin:0;">
+                            <b>Wins over the other options when set.</b> Point a <b>Chat Completion</b> profile at your
+                            <a href="https://huggingface.co/GetBeholder/Beholder-GGUF" target="_blank" rel="noopener">Beholder&nbsp;GGUF</a>
+                            (llama.cpp / LM&nbsp;Studio / …), then pick it here. The ST server itself must be able to reach that model host.</p>
+                        <div class="bh-field">
+                            <label for="bhp-profile">Connection profile</label>
+                            <select id="bhp-profile" class="bh-select">${profileOpts}</select>
+                            ${profileNote ? `<small style="opacity:.7">${profileNote}</small>` : ''}
+                        </div>
+                    </div>
+                </details>
+
+                <details class="bh-conn-opt" id="bhp-opt-browser" ${(!profileSet && !epSet) ? 'open' : ''}>
                     <summary>
                         <span class="bh-conn-opt-title"><i class="fa-solid fa-microchip"></i> In-browser model</span>
                         <span class="bh-conn-tag bh-conn-tag-easy">1-click · simplest</span>
@@ -351,7 +414,7 @@ function buildSettingsView($body) {
                     </div>
                 </details>
 
-                <details class="bh-conn-opt" id="bhp-opt-endpoint" ${epSet ? 'open' : ''}>
+                <details class="bh-conn-opt" id="bhp-opt-endpoint" ${(!profileSet && epSet) ? 'open' : ''}>
                     <summary>
                         <span class="bh-conn-opt-title"><i class="fa-solid fa-server"></i> Custom endpoint</span>
                         <span class="bh-conn-tag bh-conn-tag-fast">fastest · your server</span>
@@ -440,19 +503,28 @@ function buildSettingsView($body) {
 
     // Persist field edits back through the host on change.
     const save = (patch) => ctx?.saveSettings?.(patch);
-    // Connection picker: the two options are mutually exclusive — opening one
-    // collapses the other, so it reads as a single "browser OR endpoint" selector
-    // (native <details name> exclusivity isn't relied on for older browsers).
+    // Connection picker: the three options are mutually exclusive — opening one
+    // collapses the others, so it reads as a single "profile OR browser OR endpoint"
+    // selector (native <details name> exclusivity isn't relied on for older browsers).
+    const $optProfile = $body.find('#bhp-opt-profile');
     const $optBrowser = $body.find('#bhp-opt-browser');
     const $optEndpoint = $body.find('#bhp-opt-endpoint');
-    $optBrowser.on('toggle', function () { if (this.open) $optEndpoint.removeAttr('open'); });
-    $optEndpoint.on('toggle', function () { if (this.open) $optBrowser.removeAttr('open'); });
-    // "Active now" reflects the live rule (a set endpoint wins). Keep it in sync as
-    // the user types a URL / clears it, without needing a settings reopen.
+    $optProfile.on('toggle', function () { if (this.open) { $optBrowser.removeAttr('open'); $optEndpoint.removeAttr('open'); } });
+    $optBrowser.on('toggle', function () { if (this.open) { $optProfile.removeAttr('open'); $optEndpoint.removeAttr('open'); } });
+    $optEndpoint.on('toggle', function () { if (this.open) { $optProfile.removeAttr('open'); $optBrowser.removeAttr('open'); } });
+    // "Active now" reflects the live rule (a set profile wins, then a set endpoint).
+    // Keep it in sync as the user picks a profile / types a URL, without a reopen.
     const refreshActiveMode = () => {
+        const prof = ($body.find('#bhp-profile').val() || '').trim();
         const set = $body.find('#bhp-endpoint').val().trim() !== '';
-        $body.find('#bhp-active-mode').text(set ? 'Custom endpoint' : 'In-browser model');
+        $body.find('#bhp-active-mode').text(prof ? 'SillyTavern connection' : set ? 'Custom endpoint' : 'In-browser model');
     };
+    // Selecting a connection profile routes extraction through ST's server-side
+    // proxy (no CORS) and wins over the endpoint / browser model.
+    $body.find('#bhp-profile').on('change', function () {
+        save({ connectionProfileId: (this.value || '').trim() });
+        refreshActiveMode();
+    });
     $body.find('#bhp-endpoint').on('change', function () {
         save({ endpoint: this.value.trim() });
         refreshActiveMode();

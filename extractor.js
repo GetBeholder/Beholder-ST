@@ -189,6 +189,29 @@ function _releaseSlot() {
     }
 }
 
+/**
+ * Run `fn` under the SAME global extraction-concurrency semaphore that
+ * callChatCompletions uses. A transport that does NOT go through
+ * callChatCompletions (e.g. the SillyTavern connection-profile transport, which
+ * calls the host's server-side proxy) must still be serialised against a
+ * single-slot local server: the 5-lane fan-out + a card seed would otherwise
+ * fire ~10 concurrent requests at a llama.cpp/KoboldCpp that handles one at a
+ * time and answers the overflow with 503. Sharing the same counters means a mix
+ * of endpoint + profile calls still respects one cap.
+ *
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function runWithExtractSlot(fn) {
+    await _acquireSlot();
+    try {
+        return await fn();
+    } finally {
+        _releaseSlot();
+    }
+}
+
 export async function callChatCompletions({
     endpoint, model, system, user,
     apiKey = '', temperature = 0, maxTokens = 512, signal, maxRetries = 4,

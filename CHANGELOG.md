@@ -12,6 +12,13 @@ via pull requests; a release is a version bump + `dev` → `main` merge + tag.
 The first tagged release will accompany the public launch. Staged for it (v0.5.0):
 
 ### Added
+- **SillyTavern connection** as a connection option — route extraction through
+  ST's server-side Connection Manager (pick a saved connection profile in
+  Settings → Connection). The browser talks only to the ST server, so it works
+  when SillyTavern and your model server are on different machines (no browser
+  CORS) and needs no in-browser GPU — ideal for a remotely-hosted SillyTavern.
+  Wins over the custom endpoint and browser model when set. Requires SillyTavern
+  1.12.6+ with the Connection Manager enabled.
 - In-panel **Settings**, **Doctor** (health checks + a copyable diagnostic report),
   **Inspector** (the last extraction, end to end), and **Help** views.
 - Per-slot **editor + locks** — your edits win over the model, and a locked slot
