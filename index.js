@@ -287,10 +287,33 @@ function getAliasLookup() {
     return buildAliasLookup(getSettings().aliasBook, getCharOverrides().aliases);
 }
 
+// Model-derived `missing` (severed/amputated limbs) and `bare` are MANUAL-ONLY: both
+// misfire more often than they land, and both are destructive when wrong — `missing`
+// dominates a slot outright, `bare` contradicts whatever is worn there. Measured on the
+// OOD eval set, `bare` scored 3 right against 5 wrong and 12 missed, and `missing` was
+// never emitted at all, so nothing of value is lost by refusing them.
+// Drops the flags wherever they appear; a slot left empty by it is removed.
+const MANUAL_ONLY_FLAGS = ['missing', 'bare'];
+function stripManualOnlyFlags(delta) {
+    for (const char of Object.keys(delta || {})) {
+        const body = delta[char] && delta[char].body;
+        if (!body || typeof body !== 'object') continue;
+        for (const slot of Object.keys(body)) {
+            const sd = body[slot];
+            if (!sd || typeof sd !== 'object') continue;
+            for (const flag of MANUAL_ONLY_FLAGS) delete sd[flag];
+            if (Object.keys(sd).length === 0) delete body[slot];
+        }
+    }
+    return delta;
+}
+
 // The host hook the engine calls on every incoming delta: collapse alias variants
-// onto their canonical key, then drop hidden characters so they aren't re-added.
+// onto their canonical key, drop hidden characters so they aren't re-added, then
+// refuse the manual-only flags. This is the single pre-apply chokepoint, while the
+// slot editor writes state directly — so setting them by hand still works.
 function mapCharacters(delta) {
-    return dropHidden(resolveAliases(delta, getAliasLookup()), getCharOverrides().hidden);
+    return stripManualOnlyFlags(dropHidden(resolveAliases(delta, getAliasLookup()), getCharOverrides().hidden));
 }
 
 // Order + filter the running state for DISPLAY (persona first, hidden removed).
