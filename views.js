@@ -1441,16 +1441,27 @@ function activeCharName() {
 
 function wireSlotEditing($panel) {
     $panel.find('.beholder-panel-body')
-        .off('click.bhEdit')
+        .off('click.bhEdit keydown.bhEdit')
         .on('click.bhEdit', '.bh-slot-card', function (e) {
             if ($(e.target).closest('.bh-editor').length) return;
             e.stopPropagation();
             openEditor($(this));
+        })
+        .on('keydown.bhEdit', '.bh-slot-card[role="button"]', function (e) {
+            if (e.target !== this || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            if (e.repeat) return;
+            this.click();
+            $('#beholder_panel .bh-editor').find('input, select, button, [tabindex="0"]').first().trigger('focus');
         });
 }
 
 function closeEditor() {
-    $('#beholder_panel .bh-editor').remove();
+    const $editor = $('#beholder_panel .bh-editor');
+    const trigger = $editor.data('bh-opener');
+    const restoreFocus = $editor[0]?.contains(document.activeElement);
+    $editor.remove();
+    if (restoreFocus) trigger?.focus();
     $(document).off('click.bhEditor keydown.bhEditor');
 }
 
@@ -1612,6 +1623,7 @@ function openEditor($card) {
         </div>
     `);
 
+    $ed.data('bh-opener', $card[0]);
     $panel.append($ed);
     const panelRect = $panel[0].getBoundingClientRect();
     const cardRect = $card[0].getBoundingClientRect();
