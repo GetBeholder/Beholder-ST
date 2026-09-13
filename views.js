@@ -1648,6 +1648,7 @@ function openEditor($card) {
         closeEditor();
         toast(`✎ ${char} · ${slotLabel} updated — user edits persist until you change them`);
     });
+    $(document).on('keydown.bhEditor', (e) => { if (e.key === 'Escape') closeEditor(); });
     setTimeout(() => {
         $(document).on('click.bhEditor', (e) => {
             // A control that removed itself (the item-remove ×) leaves a DETACHED
@@ -1655,7 +1656,6 @@ function openEditor($card) {
             if (e.target && e.target.isConnected === false) return;
             if (!$(e.target).closest('.bh-editor,.bh-slot-card').length) closeEditor();
         });
-        $(document).on('keydown.bhEditor', (e) => { if (e.key === 'Escape') closeEditor(); });
     }, 0);
 }
 
