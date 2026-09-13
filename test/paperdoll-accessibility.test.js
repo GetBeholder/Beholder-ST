@@ -20,7 +20,7 @@ for (const layout of ['paired', 'columns']) {
         test(`all ${layout}/${view} slot cards are named keyboard controls`, () => {
             setDollLayout(layout);
             const { html } = renderDollPanel(state, 'Mari', new Set(), view);
-            const cards = [...html.matchAll(/<div class="[^"]*\bbh-slot-card\b[^"]*"([^>]*)>/g)];
+            const cards = [...html.matchAll(/<div class="[^"]*\bbh-slot-card(?: [^"]*)?"([^>]*)>/g)];
             assert.ok(cards.length > 0, 'fixture must render slot cards');
             for (const [, attributes] of cards) {
                 assert.match(attributes, /role="button"/);
